@@ -33,7 +33,7 @@ header p{margin:0;color:var(--muted)}
 .subj.active small{color:#e0f7fc}
 .subj:focus-visible,.tab:focus-visible,button:focus-visible{outline:3px solid var(--sec);outline-offset:2px}
 .tabs{display:flex;gap:8px;overflow-x:auto;padding-bottom:10px;margin-bottom:18px;scrollbar-width:thin;scrollbar-color:var(--pri) transparent}
-.tab{flex:none;padding:10px 16px;border:none;border-radius:10px;background:var(--soft);color:light-dark(#334155,#c3d5df);cursor:pointer;font-family:inherit;font-weight:600;font-size:14px;line-height:1.3;min-height:44px;white-space:nowrap}
+.tab{flex:none;padding:10px 16px;border:none;border-radius:10px;background:var(--soft);color:light-dark(#334155,#c3d5df);cursor:pointer;font:600 14px/1.3 inherit;font-family:inherit;min-height:44px;white-space:nowrap}
 .tab.active{background:var(--pri);color:#fff}
 .sec{display:none;animation:fade .3s}
 .sec.active{display:block}
@@ -54,13 +54,23 @@ header p{margin:0;color:var(--muted)}
 .skip{display:none;font-size:13px;color:#d97706;margin-top:8px;direction:rtl;text-align:right}
 .q.unanswered .skip{display:block}
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
-.btn{flex:1 1 220px;padding:14px;border:none;border-radius:10px;background:var(--pri);color:#fff;font-family:inherit;font-weight:700;font-size:16px;cursor:pointer;min-height:48px}
+.btn{flex:1 1 220px;padding:14px;border:none;border-radius:10px;background:var(--pri);color:#fff;font:700 16px inherit;font-family:inherit;cursor:pointer;min-height:48px}
 .btn:hover{background:var(--sec)}
 .btn.ghost{background:var(--soft);color:var(--ink);flex:0 1 180px}
 .result{display:none;margin-top:14px;padding:16px;border-radius:10px;text-align:center;font-weight:600;font-size:17px}
 .result.good{display:block;background:var(--okbg);color:var(--ok)}
 .result.low{display:block;background:var(--badbg);color:var(--bad)}
 .result small{display:block;font-weight:400;font-size:14px;margin-top:4px}
+.tab.fin{background:light-dark(#cffafe,#103a47);color:var(--deep);border:2px solid var(--pri)}
+.tab.fin.active{background:var(--deep);color:light-dark(#fff,#0b1720);border-color:var(--deep)}
+.finalbox{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:16px}
+.finalbox p{margin:0 0 10px;color:var(--muted);font-size:15px}
+.meter{height:10px;background:light-dark(#e2e8f0,#0b1720);border-radius:6px;overflow:hidden}
+.meter span{display:block;height:100%;background:var(--pri);border-radius:6px}
+.cov{font-size:14px;font-weight:600;color:var(--deep);margin-top:6px}
+.src{display:inline-block;direction:rtl;font-size:12px;color:var(--muted);background:var(--soft);border-radius:6px;padding:1px 8px;margin-bottom:4px}
+.btn.alt{background:var(--deep);color:light-dark(#fff,#0b1720)}
+.btn.alt:hover{background:var(--sec);color:#fff}
 footer{text-align:center;color:var(--muted);font-size:13px;margin-top:22px;border-top:2px solid var(--soft);padding-top:14px}
 @media(max-width:820px){.subjects{grid-template-columns:repeat(2,minmax(0,1fr))}.subjects .subj:last-child{grid-column:1/-1}}
 @media(max-width:600px){.container{padding:16px}body{padding:10px 6px}}
@@ -90,31 +100,97 @@ subjEl.innerHTML = DB.map(s=>{
   return `<button type="button" class="subj" data-s="${s.id}"><b>${esc(s.short)}</b><small>${s.code?esc(s.code)+' · ':''}${n} سؤال</small></button>`;
 }).join('');
 
-let cur = null;
+let cur = null, view = [];
+const FINAL = {
+  netsec:{from:2,to:6,label:'الوحدات 2–6 مع الواجبات والأنشطة'},
+  linux:{from:1,to:11,label:'الوحدات 1–11 مع الواجبات والأنشطة'},
+  risk:{from:1,to:8,label:'الوحدات 1–8 مع الواجبات والأنشطة'},
+  hack:{from:6,to:10,label:'الوحدات 6–10 مع الأنشطة'},
+  ent:{from:1,to:6,label:'الوحدات 1–6 مع الواجبات والأنشطة'}
+};
+const PER = 40;
+function finalPool(s){
+  const f = FINAL[s.id], pool = [];
+  s.sections.forEach((x,i)=>{
+    const m = x.title.match(/^الوحدة (\d+)$/);
+    const ok = m ? (+m[1]>=f.from && +m[1]<=f.to) : /^(الواجب|النشاط)/.test(x.title);
+    if(ok) x.questions.forEach((q,j)=>pool.push({k:i+':'+j, src:x.title, q}));
+  });
+  return pool;
+}
+const shuffle = a => { for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; };
+function loadState(s, pool){
+  let st = null;
+  try{ st = JSON.parse(localStorage.getItem('l4-final-'+s.id)); }catch(e){}
+  const keys = pool.map(p=>p.k);
+  if(!st || !Array.isArray(st.order) || st.order.length!==keys.length || !st.order.every(k=>keys.includes(k)))
+    st = {order:shuffle(keys.slice()), pos:0, round:1, cur:null};
+  return st;
+}
+function saveState(s, st){ try{ localStorage.setItem('l4-final-'+s.id, JSON.stringify(st)); }catch(e){} }
+function drawFinal(s, fresh){
+  const pool = finalPool(s), byKey = Object.fromEntries(pool.map(p=>[p.k,p]));
+  const st = loadState(s, pool);
+  if(fresh || !st.cur || !st.cur.every(k=>byKey[k])){
+    const n = Math.min(PER, pool.length), pick = [];
+    while(pick.length<n){
+      if(st.pos>=st.order.length){ st.order = shuffle(st.order.slice()); st.pos = 0; st.round++; }
+      const k = st.order[st.pos++];
+      if(!pick.includes(k)) pick.push(k);
+    }
+    st.cur = pick;
+    saveState(s, st);
+  }
+  const covered = st.pos, round = st.round;
+  return {final:true, title:'تحديد النهائي', questions:st.cur.map(k=>byKey[k].q), srcs:st.cur.map(k=>byKey[k].src),
+          total:pool.length, covered, round, label:FINAL[s.id].label};
+}
+function qHTML(s, i, q, j, src){
+  const multi = Array.isArray(q.ans), type = multi?'checkbox':'radio', name=`q_${s.id}_${i}_${j}`;
+  return `<div class="q" data-j="${j}"><h3><span>${j+1}.</span>${esc(q.q)}</h3>
+    ${src?`<div class="src">${esc(src)}</div>`:''}
+    ${multi?`<div class="multi">Select ${q.ans.length} answers</div>`:''}
+    ${q.opts.map((o,k)=>`<label class="opt"><input type="${type}" name="${name}" value="${k}"><span>${esc(o)}</span></label>`).join('')}
+    <div class="skip">لم تجب على هذا السؤال - الإجابة الصحيحة موضحة بالأخضر</div></div>`;
+}
+function secHTML(s, x, i){
+  let head;
+  if(x.final){
+    const pct = Math.round(x.covered/x.total*100);
+    head = `<div class="sechead"><h2>${esc(s.name)} · تحديد النهائي</h2><span class="badge">${x.questions.length} سؤال عشوائي</span></div>
+      <div class="finalbox"><p>${esc(x.label)} · ${x.total} سؤال في التحديد. كل مجموعة جديدة تجيب أسئلة ما طلعت لك قبل، لين تغطي كل أسئلة التحديد وبعدها تبدأ جولة جديدة.</p>
+      <div class="meter"><span style="width:${pct}%"></span></div>
+      <div class="cov">الجولة ${x.round}: غطيت ${x.covered} من ${x.total} سؤال (${pct}%)</div></div>`;
+  } else {
+    head = `<div class="sechead"><h2>${esc(s.name)} · ${esc(x.title)}</h2><span class="badge">${x.questions.length} أسئلة</span></div>`;
+  }
+  return `<section class="sec" data-i="${i}">${head}
+    ${x.questions.map((q,j)=>qHTML(s,i,q,j,x.final?x.srcs[j]:'')).join('')}
+    <div class="actions"><button type="button" class="btn" data-check="${i}">تحقق من الإجابات</button>
+    ${x.final?`<button type="button" class="btn alt" data-new="${i}">مجموعة جديدة (${PER} سؤال)</button>`:''}
+    <button type="button" class="btn ghost" data-reset="${i}">إعادة ${x.final?'المحاولة':'القسم'}</button></div>
+    <div class="result"></div></section>`;
+}
 function showSubject(id, secIdx){
   const s = DB.find(x=>x.id===id) || DB[0];
   cur = s;
+  view = [drawFinal(s, false), ...s.sections];
   subjEl.querySelectorAll('.subj').forEach(b=>b.classList.toggle('active', b.dataset.s===s.id));
-  tabsEl.innerHTML = s.sections.map((x,i)=>`<button type="button" class="tab" role="tab" data-i="${i}">${esc(x.title)}</button>`).join('');
-  quiz.innerHTML = s.sections.map((x,i)=>`
-    <section class="sec" data-i="${i}">
-      <div class="sechead"><h2>${esc(s.name)} · ${esc(x.title)}</h2><span class="badge">${x.questions.length} أسئلة</span></div>
-      ${x.questions.map((q,j)=>{
-        const multi = Array.isArray(q.ans), type = multi?'checkbox':'radio', name=`q_${s.id}_${i}_${j}`;
-        return `<div class="q" data-j="${j}"><h3><span>${j+1}.</span>${esc(q.q)}</h3>
-          ${multi?`<div class="multi">Select ${q.ans.length} answers</div>`:''}
-          ${q.opts.map((o,k)=>`<label class="opt"><input type="${type}" name="${name}" value="${k}"><span>${esc(o)}</span></label>`).join('')}
-          <div class="skip">لم تجب على هذا السؤال - الإجابة الصحيحة موضحة بالأخضر</div></div>`;
-      }).join('')}
-      <div class="actions"><button type="button" class="btn" data-check="${i}">تحقق من الإجابات</button><button type="button" class="btn ghost" data-reset="${i}">إعادة القسم</button></div>
-      <div class="result" id="res_${i}"></div>
-    </section>`).join('');
+  tabsEl.innerHTML = view.map((x,i)=>`<button type="button" class="tab${x.final?' fin':''}" role="tab" data-i="${i}">${x.final?'تحديد النهائي ('+x.questions.length+')':esc(x.title)}</button>`).join('');
+  quiz.innerHTML = view.map((x,i)=>secHTML(s,x,i)).join('');
   showSection(secIdx||0);
   try{ history.replaceState(null,'','#'+s.id); }catch(e){}
   try{ localStorage.setItem('l4-subject', s.id); }catch(e){}
 }
+function newFinal(){
+  view[0] = drawFinal(cur, true);
+  const old = quiz.querySelector('.sec[data-i="0"]');
+  old.outerHTML = secHTML(cur, view[0], 0);
+  showSection(0);
+  quiz.querySelector('.sec[data-i="0"]').scrollIntoView({behavior:'smooth'});
+}
 function showSection(i){
-  i = Math.min(i, cur.sections.length-1);
+  i = Math.min(i, view.length-1);
   tabsEl.querySelectorAll('.tab').forEach(t=>{const on=+t.dataset.i===i;t.classList.toggle('active',on);t.setAttribute('aria-selected',on);if(on)t.scrollIntoView({behavior:'smooth',block:'nearest',inline:'center'});});
   quiz.querySelectorAll('.sec').forEach(x=>x.classList.toggle('active', +x.dataset.i===i));
 }
@@ -124,7 +200,7 @@ function clearSec(sec){
   const r = sec.querySelector('.result'); r.className='result'; r.innerHTML='';
 }
 function check(i){
-  const sec = quiz.querySelector(`.sec[data-i="${i}"]`), qs = cur.sections[i].questions;
+  const sec = quiz.querySelector(`.sec[data-i="${i}"]`), qs = view[i].questions;
   clearSec(sec);
   let score=0, skipped=0;
   qs.forEach((q,j)=>{
@@ -145,8 +221,9 @@ function check(i){
 subjEl.addEventListener('click', e=>{const b=e.target.closest('.subj'); if(b) showSubject(b.dataset.s);});
 tabsEl.addEventListener('click', e=>{const t=e.target.closest('.tab'); if(t) showSection(+t.dataset.i);});
 quiz.addEventListener('click', e=>{
-  const c=e.target.closest('[data-check]'), r=e.target.closest('[data-reset]');
+  const c=e.target.closest('[data-check]'), r=e.target.closest('[data-reset]'), n=e.target.closest('[data-new]');
   if(c) check(+c.dataset.check);
+  if(n) newFinal();
   if(r){const sec=quiz.querySelector(`.sec[data-i="${r.dataset.reset}"]`); sec.querySelectorAll('input').forEach(x=>x.checked=false); clearSec(sec); sec.scrollIntoView({behavior:'smooth'});}
 });
 window.addEventListener('hashchange', ()=>{const h=location.hash.slice(1); if(h && (!cur||h!==cur.id) && DB.some(s=>s.id===h)) showSubject(h);});
