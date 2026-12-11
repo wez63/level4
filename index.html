@@ -71,6 +71,9 @@ header p{margin:0;color:var(--muted)}
 .src{display:inline-block;direction:rtl;font-size:12px;color:var(--muted);background:var(--soft);border-radius:6px;padding:1px 8px;margin-bottom:4px}
 .btn.alt{background:var(--deep);color:light-dark(#fff,#0b1720)}
 .btn.alt:hover{background:var(--sec);color:#fff}
+.tab.mis{background:light-dark(#ffe4e6,#3a1420);color:var(--bad);border:2px solid #e11d48}
+.tab.mis.active{background:#e11d48;color:#fff}
+.empty{text-align:center;color:var(--muted);padding:30px 16px;border:2px dashed var(--line);border-radius:12px}
 footer{text-align:center;color:var(--muted);font-size:13px;margin-top:22px;border-top:2px solid var(--soft);padding-top:14px}
 @media(max-width:820px){.subjects{grid-template-columns:repeat(2,minmax(0,1fr))}.subjects .subj:last-child{grid-column:1/-1}}
 @media(max-width:600px){.container{padding:16px}body{padding:10px 6px}}
@@ -142,9 +145,17 @@ function drawFinal(s, fresh){
     saveState(s, st);
   }
   const covered = st.pos, round = st.round;
-  return {final:true, title:'تحديد النهائي', questions:st.cur.map(k=>byKey[k].q), srcs:st.cur.map(k=>byKey[k].src),
+  return {final:true, title:'تحديد النهائي', keys:st.cur.slice(), questions:st.cur.map(k=>byKey[k].q), srcs:st.cur.map(k=>byKey[k].src),
           total:pool.length, covered, round, label:FINAL[s.id].label};
 }
+function getMist(s){ try{ const a=JSON.parse(localStorage.getItem('l4-mist-'+s.id)); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+function setMist(s,a){ try{ localStorage.setItem('l4-mist-'+s.id, JSON.stringify(a)); }catch(e){} }
+function buildMist(s){
+  const keys = getMist(s).filter(k=>{const [i,j]=k.split(':').map(Number); return s.sections[i] && s.sections[i].questions[j];});
+  return {mist:true, title:'أخطائي', keys, questions:keys.map(k=>{const [i,j]=k.split(':').map(Number);return s.sections[i].questions[j];}),
+          srcs:keys.map(k=>s.sections[+k.split(':')[0]].title)};
+}
+function mistLabel(n){ return `أخطائي (${n})`; }
 function qHTML(s, i, q, j, src){
   const multi = Array.isArray(q.ans), type = multi?'checkbox':'radio', name=`q_${s.id}_${i}_${j}`;
   return `<div class="q" data-j="${j}"><h3><span>${j+1}.</span>${esc(q.q)}</h3>
@@ -161,22 +172,27 @@ function secHTML(s, x, i){
       <div class="finalbox"><p>${esc(x.label)} · ${x.total} سؤال في التحديد. كل مجموعة جديدة تجيب أسئلة ما طلعت لك قبل، لين تغطي كل أسئلة التحديد وبعدها تبدأ جولة جديدة.</p>
       <div class="meter"><span style="width:${pct}%"></span></div>
       <div class="cov">الجولة ${x.round}: غطيت ${x.covered} من ${x.total} سؤال (${pct}%)</div></div>`;
+  } else if(x.mist){
+    head = `<div class="sechead"><h2>${esc(s.name)} · أخطائي</h2><span class="badge">${x.questions.length} سؤال</span></div>
+      <div class="finalbox"><p>هنا يتجمع كل سؤال غلطت فيه في هذي المادة، من أي قسم. إذا جاوبته صح هنا أو في أي قسم ثاني ينشال من القائمة.</p></div>
+      ${x.questions.length?'':'<div class="empty">ما عندك أخطاء محفوظة في هذي المادة. حل أي قسم أو مجموعة من تحديد النهائي، والأسئلة اللي تغلط فيها بتطلع هنا.</div>'}`;
   } else {
     head = `<div class="sechead"><h2>${esc(s.name)} · ${esc(x.title)}</h2><span class="badge">${x.questions.length} أسئلة</span></div>`;
   }
   return `<section class="sec" data-i="${i}">${head}
-    ${x.questions.map((q,j)=>qHTML(s,i,q,j,x.final?x.srcs[j]:'')).join('')}
-    <div class="actions"><button type="button" class="btn" data-check="${i}">تحقق من الإجابات</button>
+    ${x.questions.map((q,j)=>qHTML(s,i,q,j,x.srcs?x.srcs[j]:'')).join('')}
+    ${x.mist && !x.questions.length ? '' : `<div class="actions"><button type="button" class="btn" data-check="${i}">تحقق من الإجابات</button>
     ${x.final?`<button type="button" class="btn alt" data-new="${i}">مجموعة جديدة (${PER} سؤال)</button>`:''}
-    <button type="button" class="btn ghost" data-reset="${i}">إعادة ${x.final?'المحاولة':'القسم'}</button></div>
+    ${x.mist?`<button type="button" class="btn alt" data-refresh="${i}">تحديث القائمة</button>`:''}
+    <button type="button" class="btn ghost" data-reset="${i}">إعادة ${x.final||x.mist?'المحاولة':'القسم'}</button></div>`}
     <div class="result"></div></section>`;
 }
 function showSubject(id, secIdx){
   const s = DB.find(x=>x.id===id) || DB[0];
   cur = s;
-  view = [drawFinal(s, false), ...s.sections];
+  view = [drawFinal(s, false), buildMist(s), ...s.sections.map((x,i)=>({...x, keys:x.questions.map((q,j)=>i+':'+j)}))];
   subjEl.querySelectorAll('.subj').forEach(b=>b.classList.toggle('active', b.dataset.s===s.id));
-  tabsEl.innerHTML = view.map((x,i)=>`<button type="button" class="tab${x.final?' fin':''}" role="tab" data-i="${i}">${x.final?'تحديد النهائي ('+x.questions.length+')':esc(x.title)}</button>`).join('');
+  tabsEl.innerHTML = view.map((x,i)=>`<button type="button" class="tab${x.final?' fin':x.mist?' mis':''}" role="tab" data-i="${i}">${x.final?'تحديد النهائي ('+x.questions.length+')':x.mist?mistLabel(x.questions.length):esc(x.title)}</button>`).join('');
   quiz.innerHTML = view.map((x,i)=>secHTML(s,x,i)).join('');
   showSection(secIdx||0);
   try{ history.replaceState(null,'','#'+s.id); }catch(e){}
@@ -189,8 +205,15 @@ function newFinal(){
   showSection(0);
   quiz.querySelector('.sec[data-i="0"]').scrollIntoView({behavior:'smooth'});
 }
+function refreshMist(){
+  view[1] = buildMist(cur);
+  const old = quiz.querySelector('.sec[data-i="1"]');
+  if(old) old.outerHTML = secHTML(cur, view[1], 1);
+  const t = tabsEl.querySelector('.tab[data-i="1"]'); if(t) t.textContent = mistLabel(view[1].questions.length);
+}
 function showSection(i){
   i = Math.min(i, view.length-1);
+  if(i===1) refreshMist();
   tabsEl.querySelectorAll('.tab').forEach(t=>{const on=+t.dataset.i===i;t.classList.toggle('active',on);t.setAttribute('aria-selected',on);if(on)t.scrollIntoView({behavior:'smooth',block:'nearest',inline:'center'});});
   quiz.querySelectorAll('.sec').forEach(x=>x.classList.toggle('active', +x.dataset.i===i));
 }
@@ -203,6 +226,7 @@ function check(i){
   const sec = quiz.querySelector(`.sec[data-i="${i}"]`), qs = view[i].questions;
   clearSec(sec);
   let score=0, skipped=0;
+  const before = new Set(getMist(cur)), mist = new Set(before);
   qs.forEach((q,j)=>{
     const box = sec.querySelector(`.q[data-j="${j}"]`), opts=[...box.querySelectorAll('.opt')];
     const correct = Array.isArray(q.ans)?q.ans:[q.ans];
@@ -210,12 +234,18 @@ function check(i){
     if(!chosen.length){skipped++;box.classList.add('unanswered');}
     chosen.forEach(k=>{ if(!correct.includes(k)) opts[k].classList.add('wrong'); });
     correct.forEach(k=>opts[k].classList.add('right'));
-    if(chosen.length===correct.length && chosen.every(k=>correct.includes(k))) score++;
+    const ok = chosen.length===correct.length && chosen.every(k=>correct.includes(k));
+    if(ok) score++;
+    const key = view[i].keys && view[i].keys[j];
+    if(key){ if(ok) mist.delete(key); else if(chosen.length) mist.add(key); }
   });
+  const added = [...mist].filter(k=>!before.has(k)).length;
+  setMist(cur, [...mist]);
+  const mt = tabsEl.querySelector('.tab[data-i="1"]'); if(mt) mt.textContent = mistLabel(mist.size);
   const pct = Math.round(score/qs.length*100), r = sec.querySelector('.result');
   r.className = 'result ' + (pct>=60?'good':'low');
   r.innerHTML = `${pct>=60?'ممتاز! ':'تحتاج مراجعة. '}نتيجتك ${score} من ${qs.length} (${pct}%)`
-    + `<small>${pct>=60?'استمر على هذا المستوى.':'راجع الإجابات الموضحة بالأخضر وأعد المحاولة.'}${skipped?` · تركت ${skipped} ${skipped===1?'سؤال':'أسئلة'} بدون إجابة.`:''}</small>`;
+    + `<small>${pct>=60?'استمر على هذا المستوى.':'راجع الإجابات الموضحة بالأخضر وأعد المحاولة.'}${skipped?` · تركت ${skipped} ${skipped===1?'سؤال':'أسئلة'} بدون إجابة.`:''}${added?` · انضاف ${added} لخانة أخطائي.`:''}</small>`;
   r.scrollIntoView({behavior:'smooth',block:'center'});
 }
 subjEl.addEventListener('click', e=>{const b=e.target.closest('.subj'); if(b) showSubject(b.dataset.s);});
@@ -224,6 +254,7 @@ quiz.addEventListener('click', e=>{
   const c=e.target.closest('[data-check]'), r=e.target.closest('[data-reset]'), n=e.target.closest('[data-new]');
   if(c) check(+c.dataset.check);
   if(n) newFinal();
+  if(e.target.closest('[data-refresh]')){ refreshMist(); showSection(1); quiz.querySelector('.sec[data-i="1"]').scrollIntoView({behavior:'smooth'}); }
   if(r){const sec=quiz.querySelector(`.sec[data-i="${r.dataset.reset}"]`); sec.querySelectorAll('input').forEach(x=>x.checked=false); clearSec(sec); sec.scrollIntoView({behavior:'smooth'});}
 });
 window.addEventListener('hashchange', ()=>{const h=location.hash.slice(1); if(h && (!cur||h!==cur.id) && DB.some(s=>s.id===h)) showSubject(h);});
